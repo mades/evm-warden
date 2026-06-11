@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # signer: tests and lint run in the image's test stage, WITHOUT network (--network none).
+      - name: signer — build test image
+        run: docker build --target test -t signer-test services/signer
+      - name: signer — unit tests (offline)
+        run: docker run --rm --network none signer-test
+      - name: signer — eslint no-outbound (offline)
+        run: docker run --rm --network none signer-test npm run lint
+
+      - name: api — build test image
+        run: docker build --target test -t api-test services/api
+      - name: api — unit tests (offline)
+        run: docker run --rm --network none api-test
+
+      # Audit ONLY prod dependencies: dev tooling (vitest/esbuild) does not ship in runtime.
+      - name: npm audit (prod, high) — signer
+        run: docker run --rm signer-test npm audit --omit=dev --audit-level=high
+      - name: npm audit (prod, high) — api
+        run: docker run --rm api-test npm audit --omit=dev --audit-level=high
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build runtime images
+        run: |
+          docker build --target runtime -t warden-signer services/signer
+          docker build --target runtime -t warden-api services/api

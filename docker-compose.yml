@@ -1,0 +1,191 @@
+# Production-ready compose: api (public) + signer (no internet) + mysql.
+#
+# Networks:
+#   public        - api receives ingress traffic; has egress to the internet
+#   internal-app  - api <-> signer; signer is ISOLATED (internal: true)
+#   internal-db   - api <-> mysql;  also internal
+#
+# Run:  cp .env.example .env && copy secrets/*.example -> drop the .example suffix
+#       docker compose up -d --build
+
+services:
+  signer:
+    build:
+      context: ./services/signer
+    container_name: ${COMPOSE_PROJECT_NAME:-warden}-signer
+    restart: unless-stopped
+    stop_grace_period: 15s  # > the app's 10s force-timeout
+    networks:
+      - internal-app
+    environment:
+      PORT: ${SIGNER_PORT:-3000}
+      VAULT_PATH: /var/vault/mnemonics.vault
+      MASTER_KEY_PATH: /run/secrets/vault_master_key
+      HMAC_SECRET_PATH: /run/secrets/api_signer_hmac
+      NODE_ENV: production
+    volumes:
+      - ./vault:/var/vault:ro
+    secrets:
+      - vault_master_key
+      - api_signer_hmac
+    user: node
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:'+process.env.PORT+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  api:
+    build:
+      context: ./services/api
+    container_name: ${COMPOSE_PROJECT_NAME:-warden}-api
+    restart: unless-stopped
+    stop_grace_period: 15s  # > the app's 10s force-timeout
+    networks:
+      - public
+      - internal-app
+      - internal-db
+    ports:
+      - "${API_PORT:-8080}:${API_INTERNAL_PORT:-8080}"
+    environment:
+      PORT: ${API_INTERNAL_PORT:-8080}
+      SIGNER_URL: http://signer:${SIGNER_PORT:-3000}
+      HMAC_SECRET_PATH: /run/secrets/api_signer_hmac
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-warden}
+      MYSQL_USER: ${MYSQL_USER:-warden}
+      MYSQL_PASSWORD_PATH: /run/secrets/mysql_password
+      ALLOWED_CHAIN_IDS: ${API_ALLOWED_CHAIN_IDS:-1,11155111}
+      RATE_LIMIT_PER_MIN: ${API_RATE_LIMIT_PER_MIN:-120}
+      BROADCASTER_URL: http://broadcaster:${BROADCASTER_PORT:-4000}
+      NODE_ENV: production
+    secrets:
+      - api_signer_hmac
+      - api_broadcaster_hmac
+      - mysql_password
+    depends_on:
+      signer:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    user: node
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:'+process.env.PORT+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  mysql:
+    image: mysql:8.4
+    container_name: ${COMPOSE_PROJECT_NAME:-warden}-mysql
+    restart: unless-stopped
+    networks:
+      - internal-db
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-warden}
+      MYSQL_USER: ${MYSQL_USER:-warden}
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql_password
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_password
+    secrets:
+      - mysql_password
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  broadcaster:
+    build:
+      context: ./services/broadcaster
+    container_name: ${COMPOSE_PROJECT_NAME:-warden}-broadcaster
+    restart: unless-stopped
+    stop_grace_period: 15s
+    networks:
+      - public   # has internet to the RPC; NOT on internal-app/internal-db → no access to signer/mysql
+    environment:
+      PORT: ${BROADCASTER_PORT:-4000}
+      HMAC_SECRET_PATH: /run/secrets/api_broadcaster_hmac
+      # JSON {chainId: rpcUrl}. Empty → /v1/sign-and-broadcast returns 503 for that chain.
+      RPC_URLS: ${RPC_URLS:-}
+      NODE_ENV: production
+    secrets:
+      - api_broadcaster_hmac
+    user: node
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:'+(process.env.PORT||4000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  # Admin CLI (vault & tenants). NOT started by `up` (profile tools);
+  # run it one-off: `docker compose run --rm cli node src/vault.js <cmd>`.
+  # Run it in a CONTROLLED environment, not in prod (it works with the master key).
+  cli:
+    build:
+      context: ./services/cli
+    profiles: ["tools"]
+    networks:
+      - internal-db
+    environment:
+      VAULT_PATH: /app/vault/mnemonics.vault
+      MASTER_KEY_PATH: /app/secrets/vault_master_key.hex
+      BACKUP_DIR: /app/vault/backups
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-warden}
+      MYSQL_USER: ${MYSQL_USER:-warden}
+      MYSQL_PASSWORD_PATH: /app/secrets/mysql_password.txt
+    volumes:
+      - ./vault:/app/vault       # rw: writes vault + backups
+      - ./secrets:/app/secrets   # rw: master key (for rotate), reads mysql_password
+
+networks:
+  public:
+    driver: bridge
+  internal-app:
+    driver: bridge
+    internal: true
+  internal-db:
+    driver: bridge
+    internal: true
+
+secrets:
+  vault_master_key:
+    file: ./secrets/vault_master_key.hex
+  api_signer_hmac:
+    file: ./secrets/api_signer_hmac.txt
+  api_broadcaster_hmac:
+    file: ./secrets/api_broadcaster_hmac.txt
+  mysql_password:
+    file: ./secrets/mysql_password.txt
+
+volumes:
+  mysql-data:

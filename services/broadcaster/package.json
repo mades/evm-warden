@@ -1,0 +1,22 @@
+{
+  "name": "@warden/broadcaster",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Broadcaster — relays signed tx to RPC nodes",
+  "main": "src/index.js",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "fastify": "^5.0.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "vitest": "^2.0.0"
+  }
+}

@@ -1,0 +1,28 @@
+.idea
+.netrc
+
+node_modules/
+*.log
+.env
+.env.local
+
+# Local AI assistant notes — not part of the public project
+CLAUDE.md
+
+# Docker secrets: only .example + docs committed
+secrets/*
+!secrets/*.example
+!secrets/.gitkeep
+!secrets/README.md
+
+# Encrypted vault — never committed (keep docs + dir placeholders)
+vault/*
+!vault/.gitkeep
+!vault/README.md
+!vault/backups/
+vault/backups/*
+!vault/backups/.gitkeep
+
+# OS
+.DS_Store
+Thumbs.db

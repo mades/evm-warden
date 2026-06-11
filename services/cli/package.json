@@ -1,0 +1,22 @@
+{
+  "name": "@warden/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Admin CLI — vault & tenant management",
+  "main": "src/vault.js",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/vault.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "ethers": "^6.13.0",
+    "mysql2": "^3.11.0"
+  },
+  "devDependencies": {
+    "vitest": "^2.0.0"
+  }
+}
